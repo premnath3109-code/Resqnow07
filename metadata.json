@@ -1,0 +1,6 @@
+{
+  "name": "resQnow",
+  "description": "Agentic AI multimodal disaster assessment, UAV georeferencing, and emergency response platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
