@@ -8,6 +8,10 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react';
+import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  MAX_IMAGE_UPLOAD_BYTES,
+} from '../lib/constants';
 import type {
   CameraTelemetry,
   GeorefMetrics,
@@ -46,26 +50,49 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
   const [wipePct, setWipePct] = useState(50);
   const [spectrumMode, setSpectrumMode] = useState<SpectrumMode>('optical');
   const [imgError, setImgError] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const totalFrames = 24;
 
   useEffect(() => {
     if (!isPlaying) return;
+    const onVisibilityChange = () => {
+      if (document.hidden) setIsPlaying(false);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     const timer = window.setInterval(() => {
       setFrameIndex((prev) => (prev >= totalFrames ? 1 : prev + 1));
     }, 350);
-    return () => window.clearInterval(timer);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(timer);
+    };
   }, [isPlaying]);
 
   const activeUavImage = customImageUrl || scenario.uavImage;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(file.type)) {
+      setUploadError('Please upload a PNG, JPEG, or WebP image file.');
+      return;
+    }
+    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+      setUploadError('Image exceeds the 8 MB size limit. Please choose a smaller photo.');
+      return;
+    }
+
+    setUploadError(null);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setUploadError('Could not read the selected image file.');
+    };
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onUploadCustomImage(reader.result, file.type || 'image/jpeg');
+        onUploadCustomImage(reader.result, file.type);
         setImgError(false);
       }
     };
@@ -81,21 +108,21 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
         <div className="xl:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
+              <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center" aria-hidden="true">
                 <Camera className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-sm font-bold text-slate-900">
+                <h2 className="text-sm font-bold text-slate-900">
                   Drone Camera AI Detection
-                </div>
-                <div className="text-xs text-slate-500">
+                </h2>
+                <p className="text-xs text-slate-600">
                   Draws coloured boxes around people, damaged buildings, and vehicles in real time
-                </div>
+                </p>
               </div>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 cursor-pointer whitespace-nowrap shrink-0">
-              <Upload className="w-3.5 h-3.5" />
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 focus-within:ring-2 focus-within:ring-blue-700 focus-within:ring-offset-2 cursor-pointer whitespace-nowrap shrink-0">
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Upload Your Own Photo</span>
               <input
                 type="file"
@@ -105,6 +132,15 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
               />
             </label>
           </div>
+
+          {uploadError && (
+            <div
+              role="alert"
+              className="px-4 py-2 bg-rose-50 border-b border-rose-200 text-xs font-medium text-rose-800"
+            >
+              {uploadError}
+            </div>
+          )}
 
           <div className="relative aspect-video bg-slate-900 overflow-hidden">
             {!imgError ? (
@@ -127,6 +163,8 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
             <svg
               viewBox="0 0 1920 1080"
               preserveAspectRatio="none"
+              role="img"
+              aria-label="AI detected object bounding boxes overlaid on drone image"
               className="absolute inset-0 w-full h-full"
             >
               {detections.map((det) => {
@@ -147,8 +185,18 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
                 return (
                   <g
                     key={det.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    aria-label={`Select ${det.objectClass}, ${det.damageLevel} condition, ${(det.confidence * 100).toFixed(0)}% confidence`}
                     onClick={() => onSelectDetection(det.id)}
-                    className="cursor-pointer"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectDetection(det.id);
+                      }
+                    }}
+                    className="cursor-pointer focus:outline-none"
                   >
                     <rect
                       x={x}
@@ -202,10 +250,11 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                aria-pressed={isPlaying}
                 onClick={() => setIsPlaying((p) => !p)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 text-white font-semibold text-xs hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
               >
-                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {isPlaying ? <Pause className="w-3.5 h-3.5" aria-hidden="true" /> : <Play className="w-3.5 h-3.5" aria-hidden="true" />}
                 <span>{isPlaying ? 'Pause Video' : 'Play Drone Pass'}</span>
               </button>
 
@@ -314,17 +363,21 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
               ].map((ctrl) => (
                 <div key={ctrl.key}>
                   <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-medium text-slate-700">{ctrl.label}</span>
+                    <label htmlFor={`telemetry-${ctrl.key}`} className="font-medium text-slate-700">
+                      {ctrl.label}
+                    </label>
                     <span className="font-mono tabular-nums text-blue-700 font-bold">
                       {ctrl.value} {ctrl.unit}
                     </span>
                   </div>
                   <input
+                    id={`telemetry-${ctrl.key}`}
                     type="range"
                     min={ctrl.min}
                     max={ctrl.max}
                     step={1}
                     value={ctrl.value}
+                    aria-valuetext={`${ctrl.value} ${ctrl.unit}`}
                     onChange={(e) =>
                       onUpdateTelemetry({
                         ...telemetry,
@@ -379,11 +432,16 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
+          <div
+            role="group"
+            aria-label="Satellite imaging sensor mode"
+            className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+          >
             {(['optical', 'sar', 'hyperspectral'] as SpectrumMode[]).map((m) => (
               <button
                 key={m}
                 type="button"
+                aria-pressed={spectrumMode === m}
                 onClick={() => setSpectrumMode(m)}
                 className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   spectrumMode === m
@@ -429,29 +487,34 @@ export const UavSensorView: React.FC<UavSensorViewProps> = ({
           </div>
 
           <div
+            aria-hidden="true"
             className="absolute top-0 bottom-0 w-0.5 bg-white shadow pointer-events-none"
             style={{ left: `${wipePct}%` }}
           />
 
-          <div className="absolute top-3 left-3 bg-emerald-600 text-white rounded-md px-2.5 py-1 text-xs font-semibold shadow">
+          <div className="absolute top-3 left-3 bg-emerald-700 text-white rounded-md px-2.5 py-1 text-xs font-semibold shadow">
             BEFORE DISASTER
           </div>
-          <div className="absolute top-3 right-3 bg-rose-600 text-white rounded-md px-2.5 py-1 text-xs font-semibold shadow">
+          <div className="absolute top-3 right-3 bg-rose-700 text-white rounded-md px-2.5 py-1 text-xs font-semibold shadow">
             AFTER DISASTER
           </div>
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+          <label
+            htmlFor="satellite-wipe-slider"
+            className="text-xs font-semibold text-slate-600 whitespace-nowrap"
+          >
             Slide to Compare
-          </span>
+          </label>
           <input
+            id="satellite-wipe-slider"
             type="range"
             min={5}
             max={95}
             value={wipePct}
+            aria-valuetext={`${wipePct}% before disaster shown`}
             onChange={(e) => setWipePct(Number(e.target.value))}
-            aria-label="Slide to compare before and after disaster"
             className="flex-1 accent-blue-600 cursor-pointer"
           />
           <span className="text-xs font-mono font-semibold tabular-nums text-blue-700 w-12 text-right">

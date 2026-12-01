@@ -43,6 +43,11 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
     [filtered, scenarioName]
   );
 
+  const geojsonPreviewText = useMemo(
+    () => (showGeoJsonPreview ? JSON.stringify(geojsonObject, null, 2) : ''),
+    [showGeoJsonPreview, geojsonObject]
+  );
+
   const handleDownloadGeoJSON = () => {
     const content = JSON.stringify(geojsonObject, null, 2);
     triggerFileDownload(
@@ -63,21 +68,30 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <label htmlFor="ledger-search-input" className="sr-only">
+                Search detected objects
+              </label>
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <input
+                id="ledger-search-input"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search people, bridges, hospitals..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 w-64"
+                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 w-64"
               />
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
+            <div
+              role="group"
+              aria-label="Filter records by condition"
+              className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+            >
               {['ALL', 'Critical', 'Severe', 'Moderate', 'Intact'].map((lvl) => (
                 <button
                   key={lvl}
                   type="button"
+                  aria-pressed={severityFilter === lvl}
                   onClick={() => setSeverityFilter(lvl)}
                   className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     severityFilter === lvl
@@ -94,10 +108,12 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              aria-expanded={showGeoJsonPreview}
+              aria-controls="geojson-preview-panel"
               onClick={() => setShowGeoJsonPreview((v) => !v)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
-              <Code2 className="w-3.5 h-3.5 text-violet-600" />
+              <Code2 className="w-3.5 h-3.5 text-violet-600" aria-hidden="true" />
               <span>{showGeoJsonPreview ? 'Hide Map Code' : 'Preview GeoJSON'}</span>
             </button>
             <button
@@ -156,24 +172,27 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
         {/* Clean High-Contrast Table */}
         <div className="overflow-x-auto border border-slate-200 rounded-lg">
           <table className="w-full text-left border-collapse text-xs">
+            <caption className="sr-only">
+              Georeferenced disaster detection records for {scenarioName}
+            </caption>
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                <th className="py-2.5 px-3">Record ID</th>
-                <th className="py-2.5 px-3">What Was Found</th>
-                <th className="py-2.5 px-3">Condition</th>
-                <th className="py-2.5 px-3 text-right">AI Sure</th>
-                <th className="py-2.5 px-3">Photo Box (px)</th>
-                <th className="py-2.5 px-3 text-right">Latitude</th>
-                <th className="py-2.5 px-3 text-right">Longitude</th>
-                <th className="py-2.5 px-3 text-right">GPS Error</th>
-                <th className="py-2.5 px-3">Closest Help</th>
-                <th className="py-2.5 px-3">Time (UTC)</th>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-semibold">
+                <th scope="col" className="py-2.5 px-3">Record ID</th>
+                <th scope="col" className="py-2.5 px-3">What Was Found</th>
+                <th scope="col" className="py-2.5 px-3">Condition</th>
+                <th scope="col" className="py-2.5 px-3 text-right">AI Sure</th>
+                <th scope="col" className="py-2.5 px-3">Photo Box (px)</th>
+                <th scope="col" className="py-2.5 px-3 text-right">Latitude</th>
+                <th scope="col" className="py-2.5 px-3 text-right">Longitude</th>
+                <th scope="col" className="py-2.5 px-3 text-right">GPS Error</th>
+                <th scope="col" className="py-2.5 px-3">Closest Help</th>
+                <th scope="col" className="py-2.5 px-3">Time (UTC)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-8 text-center text-slate-500 font-sans">
+                  <td colSpan={10} className="py-8 text-center text-slate-600 font-sans">
                     No records match your search. Try clearing the filter above.
                   </td>
                 </tr>
@@ -188,8 +207,18 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
                         isSelected ? 'bg-blue-50' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <td className="py-2.5 px-3 text-blue-700 font-semibold whitespace-nowrap">
-                        {det.id}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectDetection(det.id);
+                          }}
+                          aria-label={`View ${det.id} (${det.objectClass}) on Rescue Map`}
+                          className="text-blue-700 font-semibold hover:underline text-left rounded"
+                        >
+                          {det.id}
+                        </button>
                       </td>
                       <td className="py-2.5 px-3 font-sans font-semibold text-slate-900 whitespace-nowrap">
                         {det.objectClass}
@@ -212,7 +241,7 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
                       <td className="py-2.5 px-3 text-right text-slate-800">
                         {(det.confidence * 100).toFixed(0)}%
                       </td>
-                      <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                         [{det.bboxPx.x}, {det.bboxPx.y}, {det.bboxPx.w}, {det.bboxPx.h}]
                       </td>
                       <td className="py-2.5 px-3 text-right text-slate-800">
@@ -231,7 +260,7 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
                       <td className="py-2.5 px-3 font-sans text-slate-700 whitespace-nowrap">
                         {det.nearestFacilityName} ({det.nearestFacilityDistM}m)
                       </td>
-                      <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                         {det.timestampUtc}
                       </td>
                     </tr>
@@ -243,12 +272,15 @@ export const DetectionLedgerView: React.FC<DetectionLedgerViewProps> = ({
         </div>
 
         {showGeoJsonPreview && (
-          <div className="mt-4 bg-slate-900 border border-slate-800 rounded-lg p-3.5">
+          <div
+            id="geojson-preview-panel"
+            className="mt-4 bg-slate-900 border border-slate-800 rounded-lg p-3.5"
+          >
             <div className="text-xs font-semibold text-sky-300 mb-2">
               GeoJSON Map Data Preview
             </div>
             <pre className="text-[11px] font-mono text-emerald-200 overflow-x-auto max-h-72 leading-relaxed">
-              {JSON.stringify(geojsonObject, null, 2)}
+              {geojsonPreviewText}
             </pre>
           </div>
         )}

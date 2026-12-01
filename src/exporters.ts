@@ -40,6 +40,20 @@ export function buildGeoJSON(
   };
 }
 
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const SAFE_SIGNED_NUMBER_RE = /^-?\d+(\.\d+)?$/;
+
+function sanitizeCsvCell(val: string | number | boolean): string {
+  const s = String(val);
+  // Neutralize spreadsheet formula triggers on non-numeric text values
+  const safe =
+    FORMULA_PREFIX_RE.test(s) && !SAFE_SIGNED_NUMBER_RE.test(s) ? `'${s}` : s;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r')) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
 export function buildCSV(detections: GeoreferencedDetection[]): string {
   const headers = [
     'detection_id',
@@ -61,14 +75,6 @@ export function buildCSV(detections: GeoreferencedDetection[]): string {
     'notes',
   ];
 
-  const escape = (val: string | number | boolean) => {
-    const s = String(val);
-    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-      return `"${s.replace(/"/g, '""')}"`;
-    }
-    return s;
-  };
-
   const rows = detections.map((d) =>
     [
       d.id,
@@ -89,7 +95,7 @@ export function buildCSV(detections: GeoreferencedDetection[]): string {
       d.timestampUtc,
       d.notes,
     ]
-      .map(escape)
+      .map(sanitizeCsvCell)
       .join(',')
   );
 
@@ -101,13 +107,15 @@ export function triggerFileDownload(
   filename: string,
   mimeType: string
 ) {
+  const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = safeFilename;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -121,27 +121,32 @@ export const AgentPipelineView: React.FC<AgentPipelineViewProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+            <label htmlFor="custom-focus-input" className="sr-only">
+              Optional analysis focus
+            </label>
             <input
+              id="custom-focus-input"
               type="text"
               value={customFocus}
               onChange={(e) => setCustomFocus(e.target.value)}
               placeholder="Optional focus (e.g. check bridge)"
-              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 w-full sm:w-64"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 w-full sm:w-64"
             />
             <button
               type="button"
               disabled={isAnalyzing}
+              aria-busy={isAnalyzing}
               onClick={() => onRunAnalysis(customFocus)}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {isAnalyzing ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                   <span>Running 5 AI Agents...</span>
                 </>
               ) : (
                 <>
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Re-Run AI Team</span>
                 </>
               )}
@@ -150,8 +155,11 @@ export const AgentPipelineView: React.FC<AgentPipelineViewProps> = ({
         </div>
 
         {analysisError && (
-          <div className="mt-4 p-3 rounded-lg border border-rose-300 bg-rose-50 text-xs text-rose-800 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <div
+            role="alert"
+            className="mt-4 p-3 rounded-lg border border-rose-300 bg-rose-50 text-xs text-rose-800 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{analysisError}</span>
           </div>
         )}
@@ -197,7 +205,7 @@ export const AgentPipelineView: React.FC<AgentPipelineViewProps> = ({
                 </div>
               </div>
 
-              <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+              <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-600">
                 <span>{step.status === 'running' ? 'Working...' : 'Completed'}</span>
                 <span>{step.durationMs} ms</span>
               </div>
@@ -214,7 +222,7 @@ export const AgentPipelineView: React.FC<AgentPipelineViewProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 Where Rescue Teams Should Go (Step-by-Step)
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-600">
                 Each assignment explains why that team, transport type, and path was chosen
               </p>
             </div>
@@ -336,35 +344,47 @@ export const AgentPipelineView: React.FC<AgentPipelineViewProps> = ({
               }}
               className="flex items-center gap-2"
             >
+              <label htmlFor="ask-ai-input" className="sr-only">
+                Ask the AI rescue team a question
+              </label>
               <input
+                id="ask-ai-input"
                 type="text"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder="Type your question here..."
-                className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
               />
               <button
                 type="submit"
                 disabled={isAsking || !question.trim()}
+                aria-busy={isAsking}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 {isAsking ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
                 <span>Ask AI</span>
               </button>
             </form>
 
             {queryError && (
-              <div className="mt-3 p-2.5 rounded-lg border border-rose-300 bg-rose-50 text-xs text-rose-800">
+              <div
+                role="alert"
+                className="mt-3 p-2.5 rounded-lg border border-rose-300 bg-rose-50 text-xs text-rose-800"
+              >
                 {queryError}
               </div>
             )}
 
             {answer && (
-              <div className="mt-3 p-3.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-3 p-3.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap"
+              >
                 {answer}
               </div>
             )}

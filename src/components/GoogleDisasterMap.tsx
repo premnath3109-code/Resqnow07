@@ -172,6 +172,12 @@ function VectorAndOverlayManager({
   const map = useMap();
   const mapsLib = useMapsLibrary('maps');
 
+  const nodeById = useMemo(() => {
+    const record: Record<string, MapNode> = {};
+    for (const n of nodes) record[n.id] = n;
+    return record;
+  }, [nodes]);
+
   // Re-center Google Map smoothly whenever the user switches disaster scenarios
   useEffect(() => {
     if (!map) return;
@@ -181,19 +187,35 @@ function VectorAndOverlayManager({
     map.setZoom(16);
   }, [map, scenario.id, scenario.bounds]);
 
-  // Live pointer coordinate tracking on Google Maps
+  // Live pointer coordinate tracking throttled to animation frames
   useEffect(() => {
     if (!map) return;
+    let rafId: number | null = null;
+    let pendingCoords: { lat: number; lng: number } | null = null;
+
     const moveListener = map.addListener(
       'mousemove',
       (e: google.maps.MapMouseEvent) => {
-        if (e.latLng) {
-          onHoverCoords({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+        if (!e.latLng) return;
+        pendingCoords = { lat: e.latLng.lat(), lng: e.latLng.lng() };
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            if (pendingCoords) onHoverCoords(pendingCoords);
+          });
         }
       }
     );
-    const outListener = map.addListener('mouseout', () => onHoverCoords(null));
+    const outListener = map.addListener('mouseout', () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingCoords = null;
+      onHoverCoords(null);
+    });
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       moveListener.remove();
       outListener.remove();
     };
@@ -243,8 +265,6 @@ function VectorAndOverlayManager({
   // Clickable Road Segments (Polylines)
   useEffect(() => {
     if (!map || !mapsLib || !showRoadGraph) return;
-    const nodeById: Record<string, MapNode> = {};
-    for (const n of nodes) nodeById[n.id] = n;
 
     const polylines: google.maps.Polyline[] = [];
     for (const edge of edges) {
@@ -287,13 +307,11 @@ function VectorAndOverlayManager({
     return () => {
       for (const l of polylines) l.setMap(null);
     };
-  }, [map, mapsLib, nodes, edges, showRoadGraph, onCycleEdgeStatus]);
+  }, [map, mapsLib, nodeById, edges, showRoadGraph, onCycleEdgeStatus]);
 
   // Active Rescue Dispatch Route Polylines
   useEffect(() => {
     if (!map || !mapsLib || !showRoutes) return;
-    const nodeById: Record<string, MapNode> = {};
-    for (const n of nodes) nodeById[n.id] = n;
 
     const lines: google.maps.Polyline[] = [];
     for (const r of liveRoutes) {
@@ -338,7 +356,7 @@ function VectorAndOverlayManager({
     return () => {
       for (const l of lines) l.setMap(null);
     };
-  }, [map, mapsLib, nodes, liveRoutes, showRoutes]);
+  }, [map, mapsLib, nodeById, liveRoutes, showRoutes]);
 
   // GPS Error Vectors (Estimated Pin -> Surveyed Ground Truth)
   useEffect(() => {
@@ -370,7 +388,7 @@ function VectorAndOverlayManager({
   return null;
 }
 
-export const GoogleDisasterMap: React.FC<GoogleDisasterMapProps> = ({
+export const GoogleDisasterMap: React.FC<GoogleDisasterMapProps> = React.memo(function GoogleDisasterMap({
   scenario,
   telemetry,
   detections,
@@ -387,7 +405,7 @@ export const GoogleDisasterMap: React.FC<GoogleDisasterMapProps> = ({
   onSelectDetection,
   onCycleEdgeStatus,
   onHoverCoords,
-}) => {
+}) {
   const isLoaded = useApiIsLoaded();
   const status = useApiLoadingStatus();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -410,7 +428,10 @@ export const GoogleDisasterMap: React.FC<GoogleDisasterMapProps> = ({
 
   if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) {
     return (
-      <div className="w-full h-[540px] lg:h-[600px] bg-slate-100 flex flex-col items-center justify-center p-6 text-center">
+      <div
+        role="alert"
+        className="w-full h-[540px] lg:h-[600px] bg-slate-100 flex flex-col items-center justify-center p-6 text-center"
+      >
         <div className="text-sm font-bold text-slate-900">
           Google Maps could not load
         </div>
@@ -422,9 +443,17 @@ export const GoogleDisasterMap: React.FC<GoogleDisasterMapProps> = ({
   }
 
   return (
-    <div className="relative w-full h-[540px] lg:h-[600px] bg-slate-200">
+    <div
+      role="region"
+      aria-label={`Interactive Google Map of ${scenario.name}`}
+      className="relative w-full h-[540px] lg:h-[600px] bg-slate-200"
+    >
       {!isLoaded && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-100/90 text-xs font-medium text-slate-700">
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-slate-100/90 text-xs font-medium text-slate-700"
+        >
           Loading interactive Google Map...
         </div>
       )}
@@ -490,7 +519,7 @@ export const GoogleDisasterMap: React.FC<GoogleDisasterMapProps> = ({
       </GoogleMap>
     </div>
   );
-};
+});
 
 function FacilityMarker({
   node,

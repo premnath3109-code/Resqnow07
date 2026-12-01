@@ -38,8 +38,12 @@ export function projectImagePointToGround(
   ny: number,
   telemetry: CameraTelemetry
 ): { lat: number; lon: number; dEastM: number; dNorthM: number } {
-  const xCam = ((nx - 0.5) * telemetry.sensorWidthMm) / telemetry.focalLengthMm;
-  const yCam = ((0.5 - ny) * telemetry.sensorHeightMm) / telemetry.focalLengthMm;
+  const focal =
+    Number.isFinite(telemetry.focalLengthMm) && telemetry.focalLengthMm > 1
+      ? telemetry.focalLengthMm
+      : 24;
+  const xCam = ((nx - 0.5) * telemetry.sensorWidthMm) / focal;
+  const yCam = ((0.5 - ny) * telemetry.sensorHeightMm) / focal;
   const zCam = -1;
 
   // Pitch: forward tilt from nadir (0 = straight down, 45 = oblique forward)
@@ -277,6 +281,19 @@ export function findAccessibleRoute(
     };
   }
 
+  const adjacency = new Map<string, RoadEdge[]>();
+  for (const edge of edges) {
+    if (edge.status === 'blocked' || edge.status === 'submerged') continue;
+    if (!allowDegraded && edge.status === 'degraded') continue;
+    const fromList = adjacency.get(edge.from) || [];
+    fromList.push(edge);
+    adjacency.set(edge.from, fromList);
+
+    const toList = adjacency.get(edge.to) || [];
+    toList.push(edge);
+    adjacency.set(edge.to, toList);
+  }
+
   dist.set(startNodeId, 0);
   rawDist.set(startNodeId, 0);
 
@@ -295,17 +312,15 @@ export function findAccessibleRoute(
     if (u === targetNodeId) break;
     unvisited.delete(u);
 
-    for (const edge of edges) {
-      if (edge.status === 'blocked' || edge.status === 'submerged') continue;
-      if (!allowDegraded && edge.status === 'degraded') continue;
+    const neighbors = adjacency.get(u);
+    if (!neighbors) continue;
 
-      let neighbor: string | null = null;
-      if (edge.from === u) neighbor = edge.to;
-      else if (edge.to === u) neighbor = edge.from;
-      if (!neighbor || !unvisited.has(neighbor)) continue;
+    for (const edge of neighbors) {
+      const neighbor = edge.from === u ? edge.to : edge.from;
+      if (!unvisited.has(neighbor)) continue;
 
       const penalty = edge.status === 'degraded' ? 2.2 : 1.0;
-      const alt = (dist.get(u) ?? Infinity) + edge.lengthM * penalty;
+      const alt = minVal + edge.lengthM * penalty;
       if (alt < (dist.get(neighbor) ?? Infinity)) {
         dist.set(neighbor, alt);
         rawDist.set(neighbor, (rawDist.get(u) ?? 0) + edge.lengthM);

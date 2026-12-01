@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
@@ -10,16 +10,75 @@ dotenv.config();
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 
-app.use(express.json({ limit: '15mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '12mb' }));
+
+const ASSETS_IMAGE_DIR = path.resolve(process.cwd(), 'src', 'assets', 'images');
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
+const MAX_IMAGE_BASE64_CHARS = 12_000_000; // ~9 MB decoded
+const MAX_QUESTION_LEN = 1000;
+const MAX_CUSTOM_PROMPT_LEN = 500;
+const MAX_NODES = 40;
+const MAX_EDGES = 80;
+
+// Cached singleton Gemini client & read-only image byte cache
+let cachedClient: GoogleGenAI | null = null;
+const scenarioImageCache = new Map<string, { data: string; mimeType: string }>();
+
+// Lightweight sliding-window rate limiter per client IP for AI endpoints
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 20;
+const rateBuckets = new Map<string, number[]>();
+
+function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  const windowStart = now - RATE_WINDOW_MS;
+  const recent = (rateBuckets.get(ip) || []).filter((ts) => ts > windowStart);
+
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    res.setHeader('Retry-After', '60');
+    res.status(429).json({
+      error: 'Too many AI analysis requests. Please wait a minute and try again.',
+    });
+    return;
+  }
+
+  recent.push(now);
+  rateBuckets.set(ip, recent);
+
+  if (rateBuckets.size > 500) {
+    for (const [key, timestamps] of rateBuckets.entries()) {
+      const active = timestamps.filter((ts) => ts > windowStart);
+      if (active.length === 0) rateBuckets.delete(key);
+      else rateBuckets.set(key, active);
+    }
+  }
+
+  next();
+}
+
+// Standard security headers (iframe-compatible)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 
 function getGeminiClient(): GoogleGenAI {
+  if (cachedClient) return cachedClient;
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured in environment secrets. Please set GEMINI_API_KEY in Settings > Secrets.'
+    throw new HttpError(
+      503,
+      'AI service is not configured yet. Please add GEMINI_API_KEY in Settings > Secrets.'
     );
   }
-  return new GoogleGenAI({
+  cachedClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -27,69 +86,173 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+  return cachedClient;
+}
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function normalizeHttpStatus(err: unknown): number {
+  if (err instanceof HttpError) return err.status;
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'status' in err &&
+    typeof (err as { status: unknown }).status === 'number'
+  ) {
+    const code = (err as { status: number }).status;
+    if (Number.isInteger(code) && code >= 400 && code <= 599) return code;
+  }
+  return 500;
 }
 
 function resolveScenarioImageBytes(
-  imageBase64?: string,
-  mimeType?: string,
-  scenarioImagePath?: string
+  imageBase64?: unknown,
+  mimeType?: unknown,
+  scenarioImagePath?: unknown
 ): { data: string; mimeType: string } | null {
-  if (imageBase64 && imageBase64.trim().length > 0) {
+  if (typeof imageBase64 === 'string' && imageBase64.trim().length > 0) {
     const cleanBase64 = imageBase64.includes(',')
-      ? imageBase64.split(',')[1]
+      ? imageBase64.split(',')[1] ?? ''
       : imageBase64;
+    if (cleanBase64.length > MAX_IMAGE_BASE64_CHARS) {
+      throw new HttpError(413, 'Uploaded image exceeds the 8 MB limit.');
+    }
+    if (!BASE64_RE.test(cleanBase64)) {
+      throw new HttpError(400, 'Invalid base64 image encoding.');
+    }
+    const safeMime =
+      typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)
+        ? mimeType
+        : null;
+    if (!safeMime) {
+      throw new HttpError(
+        400,
+        'Unsupported image type. Please upload PNG, JPEG, or WebP.'
+      );
+    }
     return {
-      data: cleanBase64,
-      mimeType: mimeType || 'image/jpeg',
+      data: cleanBase64.replace(/\s+/g, ''),
+      mimeType: safeMime,
     };
   }
 
-  if (scenarioImagePath && scenarioImagePath.startsWith('/src/assets/images/')) {
+  if (
+    typeof scenarioImagePath === 'string' &&
+    scenarioImagePath.startsWith('/src/assets/images/')
+  ) {
+    if (scenarioImagePath.includes('..') || scenarioImagePath.includes('\\')) {
+      throw new HttpError(400, 'Invalid scenario image path.');
+    }
     const filename = path.basename(scenarioImagePath);
-    const fullPath = path.resolve(process.cwd(), 'src', 'assets', 'images', filename);
+    if (!SAFE_FILENAME_RE.test(filename)) {
+      throw new HttpError(400, 'Invalid scenario image path.');
+    }
+
+    const cached = scenarioImageCache.get(filename);
+    if (cached) return cached;
+
+    const fullPath = path.resolve(ASSETS_IMAGE_DIR, filename);
+    if (!fullPath.startsWith(ASSETS_IMAGE_DIR + path.sep)) {
+      throw new HttpError(400, 'Invalid scenario image path.');
+    }
     if (fs.existsSync(fullPath)) {
       const buf = fs.readFileSync(fullPath);
-      return {
+      const entry = {
         data: buf.toString('base64'),
-        mimeType: filename.endsWith('.png') ? 'image/png' : 'image/jpeg',
+        mimeType: filename.endsWith('.png')
+          ? 'image/png'
+          : filename.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg',
       };
+      scenarioImageCache.set(filename, entry);
+      return entry;
     }
   }
+
   return null;
 }
 
-app.post('/api/agents/analyze', async (req, res) => {
-  try {
-    const {
-      scenarioName,
-      disasterType,
-      telemetry,
-      nodes,
-      edges,
-      imageBase64,
-      mimeType,
-      scenarioImagePath,
-      customPrompt,
-    } = req.body ?? {};
+function clampString(val: unknown, fallback: string, maxLen: number): string {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, maxLen) : fallback;
+}
 
-    const ai = getGeminiClient();
+function sanitizeTelemetry(raw: unknown): Record<string, number> {
+  const src =
+    typeof raw === 'object' && raw !== null
+      ? (raw as Record<string, unknown>)
+      : {};
+  const num = (k: string, def: number) =>
+    typeof src[k] === 'number' && Number.isFinite(src[k] as number)
+      ? (src[k] as number)
+      : def;
+  return {
+    gnssLat: num('gnssLat', 13.0138),
+    gnssLon: num('gnssLon', 80.2225),
+    altitudeM: num('altitudeM', 145),
+    pitchDeg: num('pitchDeg', 42),
+    yawDeg: num('yawDeg', 25),
+    focalLengthMm: num('focalLengthMm', 24),
+  };
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.post('/api/agents/analyze', apiRateLimiter, async (req, res) => {
+  try {
+    const body =
+      typeof req.body === 'object' && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+
+    const scenarioName = clampString(
+      body.scenarioName,
+      'Custom Aerial Reconnaissance',
+      120
+    );
+    const disasterType = clampString(
+      body.disasterType,
+      'Multimodal Disaster Survey',
+      120
+    );
+    const customPrompt =
+      typeof body.customPrompt === 'string' && body.customPrompt.trim().length > 0
+        ? body.customPrompt.trim().slice(0, MAX_CUSTOM_PROMPT_LEN)
+        : '';
+
+    const telemetry = sanitizeTelemetry(body.telemetry);
     const imagePayload = resolveScenarioImageBytes(
-      imageBase64,
-      mimeType,
-      scenarioImagePath
+      body.imageBase64,
+      body.mimeType,
+      body.scenarioImagePath
     );
 
-    const nodeSummary = Array.isArray(nodes)
-      ? nodes.map((n: any) => `${n.id} (${n.name}, kind=${n.kind})`).join('; ')
-      : '';
-    const edgeSummary = Array.isArray(edges)
-      ? edges
-          .map(
-            (e: any) =>
-              `${e.id}: ${e.name} [${e.from} <-> ${e.to}] ${e.lengthM}m status=${e.status}`
-          )
-          .join('; ')
-      : '';
+    const nodes = Array.isArray(body.nodes) ? body.nodes.slice(0, MAX_NODES) : [];
+    const edges = Array.isArray(body.edges) ? body.edges.slice(0, MAX_EDGES) : [];
+
+    const nodeSummary = nodes
+      .map((n: Record<string, unknown>) =>
+        `${clampString(n?.id, 'N', 32)} (${clampString(n?.name, 'Node', 64)}, kind=${clampString(n?.kind, 'intersection', 24)})`
+      )
+      .join('; ');
+
+    const edgeSummary = edges
+      .map((e: Record<string, unknown>) =>
+        `${clampString(e?.id, 'E', 32)}: ${clampString(e?.name, 'Road', 64)} [${clampString(e?.from, 'A', 32)} <-> ${clampString(e?.to, 'B', 32)}] ${Number(e?.lengthM) || 0}m status=${clampString(e?.status, 'open', 16)}`
+      )
+      .join('; ');
+
+    const ai = getGeminiClient();
 
     const systemInstruction = `You are the resQnow Multi-Agent Disaster Assessment & Response Orchestrator supporting ISRO Disaster Management Support Programme workflows.
 Analyze the provided aerial UAV or satellite disaster image together with GNSS/IMU camera telemetry and geospatial road graph context.
@@ -103,16 +266,20 @@ Coordinate 5 specialized AI agents:
 Keep findings factual, crisp, and directly grounded in the visual evidence and supplied network graph.`;
 
     const promptText = `Mission Context:
-- Scenario: ${scenarioName || 'Custom Aerial Reconnaissance'}
-- Disaster Type: ${disasterType || 'Multimodal Disaster Survey'}
-- UAV GNSS & Camera Intrinsics: Lat=${telemetry?.gnssLat}, Lon=${telemetry?.gnssLon}, Alt=${telemetry?.altitudeM}m, Pitch=${telemetry?.pitchDeg}deg, Yaw=${telemetry?.yawDeg}deg, Focal=${telemetry?.focalLengthMm}mm
+- Scenario: ${scenarioName}
+- Disaster Type: ${disasterType}
+- UAV GNSS & Camera Intrinsics: Lat=${telemetry.gnssLat}, Lon=${telemetry.gnssLon}, Alt=${telemetry.altitudeM}m, Pitch=${telemetry.pitchDeg}deg, Yaw=${telemetry.yawDeg}deg, Focal=${telemetry.focalLengthMm}mm
 - Network Nodes: ${nodeSummary || 'Standard field nodes'}
 - Road Edges: ${edgeSummary || 'Standard local corridors'}
 ${customPrompt ? `- Commander Focus Note: ${customPrompt}` : ''}
 
 Inspect the image carefully and return structured detections, 5 agent step outputs, priority sectors, resource deployments, and an executive brief.`;
 
-    const parts: any[] = [];
+    const parts: Array<
+      | { inlineData: { mimeType: string; data: string } }
+      | { text: string }
+    > = [];
+
     if (imagePayload) {
       parts.push({
         inlineData: {
@@ -264,28 +431,40 @@ Inspect the image carefully and return structured detections, 5 agent step outpu
     const jsonText = (response.text ?? '{}').trim();
     const parsed = JSON.parse(jsonText);
     res.json(parsed);
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const status = normalizeHttpStatus(err);
     console.error('Agent analysis error:', err);
-    const status = err?.status || 500;
-    res.status(status).json({
-      error:
-        err?.message ||
-        'Failed to run multi-agent disaster analysis via Gemini API.',
-    });
+    const publicMessage =
+      err instanceof HttpError
+        ? err.message
+        : status === 429
+        ? 'AI rate limit reached. Please try again in a moment.'
+        : 'Failed to run multi-agent disaster analysis. Please try again.';
+    res.status(status).json({ error: publicMessage });
   }
 });
 
-app.post('/api/agents/query', async (req, res) => {
+app.post('/api/agents/query', apiRateLimiter, async (req, res) => {
   try {
-    const { question, contextSummary } = req.body ?? {};
-    if (!question || typeof question !== 'string') {
+    const body =
+      typeof req.body === 'object' && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const rawQuestion = body.question;
+    if (typeof rawQuestion !== 'string' || rawQuestion.trim().length === 0) {
       return res.status(400).json({ error: 'A question string is required.' });
     }
+
+    const question = rawQuestion.trim().slice(0, MAX_QUESTION_LEN);
+    const contextJson = JSON.stringify(body.contextSummary ?? {}, null, 2).slice(
+      0,
+      20_000
+    );
 
     const ai = getGeminiClient();
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-      contents: `Operational Mission Context:\n${JSON.stringify(contextSummary, null, 2)}\n\nCommander Question: ${question}`,
+      contents: `Operational Mission Context:\n${contextJson}\n\nCommander Question: ${question}`,
       config: {
         systemInstruction:
           'You are the resQnow Spatial Reasoning & Emergency Planning Advisor. Answer concisely and explainably using exact detection IDs, WGS84 coordinates, road segment statuses, georeferencing MPE metrics (against the 10m ISRO benchmark), and deployed response units from the provided mission context. Do not invent coordinates or roads not in context.',
@@ -293,12 +472,16 @@ app.post('/api/agents/query', async (req, res) => {
     });
 
     res.json({ answer: response.text ?? 'No response generated.' });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const status = normalizeHttpStatus(err);
     console.error('Agent query error:', err);
-    const status = err?.status || 500;
-    res.status(status).json({
-      error: err?.message || 'Failed to query mission agents.',
-    });
+    const publicMessage =
+      err instanceof HttpError
+        ? err.message
+        : status === 429
+        ? 'AI rate limit reached. Please try again in a moment.'
+        : 'Could not reach the AI advisor. Please try again.';
+    res.status(status).json({ error: publicMessage });
   }
 });
 

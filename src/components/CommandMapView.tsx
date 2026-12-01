@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Crosshair,
   Layers,
@@ -104,18 +104,24 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
     [prioritySectors, selectedSectorId]
   );
 
-  const handleEdgeClick = (edgeId: string) => {
-    setLastUpdatedEdgeId(edgeId);
-    onCycleEdgeStatus(edgeId);
-  };
+  const handleEdgeClick = useCallback(
+    (edgeId: string) => {
+      setLastUpdatedEdgeId(edgeId);
+      onCycleEdgeStatus(edgeId);
+    },
+    [onCycleEdgeStatus]
+  );
 
   return (
     <div className="flex flex-col lg:flex-row gap-4 min-h-[680px]">
       {/* Left Rail: Accuracy Gauge, Google Map Layers, Urgent Areas */}
-      <aside className="w-full lg:w-[325px] shrink-0 bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-5">
+      <aside
+        aria-label="GPS accuracy, map layers, and urgent areas"
+        className="w-full lg:w-[325px] shrink-0 bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-5"
+      >
         <div>
           <div className="flex items-center justify-between mb-2">
-            <h2 className="text-xs font-semibold tracking-wide uppercase text-slate-500">
+            <h2 className="text-xs font-semibold tracking-wide uppercase text-slate-600">
               GPS Pinpoint Accuracy
             </h2>
             <span
@@ -144,7 +150,15 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
               </div>
             </div>
 
-            <div className="mt-3 h-2 w-full bg-white rounded-full overflow-hidden border border-blue-100">
+            <div
+              role="progressbar"
+              aria-label="Average GPS pin error in meters"
+              aria-valuemin={0}
+              aria-valuemax={15}
+              aria-valuenow={Number(georefMetrics.meanPositionalErrorM.toFixed(1))}
+              aria-valuetext={`${georefMetrics.meanPositionalErrorM.toFixed(1)} meters off target`}
+              className="mt-3 h-2 w-full bg-white rounded-full overflow-hidden border border-blue-100"
+            >
               <div
                 className={`h-full transition-all duration-200 rounded-full ${
                   georefMetrics.meetsIsroTarget
@@ -166,7 +180,7 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
         {/* Google Maps Style & Layer Controls */}
         <div className="border-t border-slate-200 pt-4">
           <div className="flex items-center gap-2 mb-3">
-            <div className="w-6 h-6 rounded-md bg-sky-100 text-sky-700 flex items-center justify-center">
+            <div className="w-6 h-6 rounded-md bg-sky-100 text-sky-700 flex items-center justify-center" aria-hidden="true">
               <Layers className="w-3.5 h-3.5" />
             </div>
             <h2 className="text-xs font-semibold tracking-wide uppercase text-slate-600">
@@ -174,7 +188,11 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
             </h2>
           </div>
 
-          <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg mb-3">
+          <div
+            role="group"
+            aria-label="Google Maps display style"
+            className="grid grid-cols-4 gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg mb-3"
+          >
             {(
               [
                 { id: 'hybrid', label: 'Hybrid' },
@@ -186,6 +204,7 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
               <button
                 key={mode.id}
                 type="button"
+                aria-pressed={mapTypeId === mode.id}
                 onClick={() => setMapTypeId(mode.id)}
                 className={`px-1.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   mapTypeId === mode.id
@@ -200,18 +219,19 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
 
           <div className="mb-3">
             <div className="flex items-center justify-between text-xs text-slate-600 mb-1.5">
-              <span>Disaster Photo Overlay</span>
+              <label htmlFor="overlay-blend-slider">Disaster Photo Overlay</label>
               <span className="font-mono font-semibold tabular-nums text-blue-700">
                 {overlayBlendPct}%
               </span>
             </div>
             <input
+              id="overlay-blend-slider"
               type="range"
               min={0}
               max={90}
               value={overlayBlendPct}
+              aria-valuetext={`${overlayBlendPct}% overlay opacity`}
               onChange={(e) => setOverlayBlendPct(Number(e.target.value))}
-              aria-label="Overlay post-disaster satellite photo onto Google Maps"
               className="w-full accent-blue-600 cursor-pointer"
             />
           </div>
@@ -242,7 +262,7 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
         {/* Urgent Areas List */}
         <div className="border-t border-slate-200 pt-4 flex-1">
           <div className="flex items-center gap-2 mb-3">
-            <div className="w-6 h-6 rounded-md bg-rose-100 text-rose-700 flex items-center justify-center">
+            <div className="w-6 h-6 rounded-md bg-rose-100 text-rose-700 flex items-center justify-center" aria-hidden="true">
               <ShieldAlert className="w-3.5 h-3.5" />
             </div>
             <h2 className="text-xs font-semibold tracking-wide uppercase text-slate-600">
@@ -257,6 +277,7 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
                 <button
                   key={sec.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => {
                     setSelectedSectorId(sec.id);
                     onSelectDetection(null);
@@ -299,10 +320,13 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
       </aside>
 
       {/* Center Live Google Map Stage */}
-      <section className="flex-1 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+      <section
+        aria-label="Live Google Maps disaster view and legend"
+        className="flex-1 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+      >
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-slate-900">Live Google Maps View</span>
+            <h2 className="font-semibold text-slate-900">Live Google Maps View</h2>
             <span aria-hidden="true" className="text-slate-400">·</span>
             <span className="text-slate-600">
               Click any pin for AI details or tap any coloured road line to test road blockages
@@ -310,7 +334,7 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-700">
-            <Crosshair className="w-3.5 h-3.5 text-blue-600" />
+            <Crosshair className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
             {cursorCoords ? (
               <span>
                 {cursorCoords.lat.toFixed(5)}° N, {cursorCoords.lng.toFixed(5)}° E
@@ -348,29 +372,57 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
         <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
           <div className="flex flex-wrap items-center gap-4 font-medium">
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-1 bg-emerald-500 rounded inline-block" /> Safe Road
+              <span aria-hidden="true" className="w-3.5 h-1 bg-emerald-500 rounded inline-block" /> Safe Road
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-1 bg-amber-500 rounded inline-block" /> Muddy (4x4)
+              <span aria-hidden="true" className="w-3.5 h-1 bg-amber-500 rounded inline-block" /> Muddy (4x4)
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-1 bg-rose-500 rounded inline-block" /> Blocked
+              <span aria-hidden="true" className="w-3.5 h-1 bg-rose-500 rounded inline-block" /> Blocked
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-1 bg-sky-500 rounded inline-block" /> Flooded
+              <span aria-hidden="true" className="w-3.5 h-1 bg-sky-500 rounded inline-block" /> Flooded
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-1 bg-yellow-400 rounded inline-block" /> Rescue Route
+              <span aria-hidden="true" className="w-3.5 h-1 bg-yellow-400 rounded inline-block" /> Rescue Route
             </span>
           </div>
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[11px] text-slate-600">
             Pins: H = Hospital · R = Rescue Base · P = Helipad · S = Shelter
           </span>
         </div>
+
+        {/* Keyboard-Accessible Road Blockage Controls */}
+        <details className="border-t border-slate-200 bg-white px-4 py-2 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-700 hover:text-blue-700 py-1 select-none">
+            Road Condition Controls ({edges.length} segments — cycle status with keyboard or click)
+          </summary>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 pb-1">
+            {edges.map((edge) => {
+              const info = ROAD_LABELS[edge.status];
+              return (
+                <button
+                  key={edge.id}
+                  type="button"
+                  onClick={() => handleEdgeClick(edge.id)}
+                  aria-label={`Cycle ${edge.name} road condition, currently ${info.label}`}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left transition-colors"
+                >
+                  <span className="font-medium text-slate-800 truncate">{edge.name}</span>
+                  <span className={`font-semibold shrink-0 ${info.colorClass}`}>{info.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </details>
       </section>
 
       {/* Right Rail: Plain-English Details & Rescue Dispatch */}
-      <aside className="w-full lg:w-[325px] shrink-0 bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-4">
+      <aside
+        aria-label="Selected area or pin details and rescue teams"
+        className="w-full lg:w-[325px] shrink-0 bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-4"
+      >
+        <div aria-live="polite">
         {selectedDetection ? (
           <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-3.5">
             <div className="flex items-center justify-between mb-1.5">
@@ -475,7 +527,7 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
                   {selectedSector.rationale}
                 </p>
                 <div className="mt-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded p-2.5">
-                  <span className="text-[11px] font-semibold text-slate-500 block mb-0.5">
+                  <span className="text-[11px] font-semibold text-slate-600 block mb-0.5">
                     How Teams Can Reach It
                   </span>
                   {selectedSector.accessCondition}
@@ -484,11 +536,12 @@ export const CommandMapView: React.FC<CommandMapViewProps> = ({
             )}
           </div>
         )}
+        </div>
 
         {/* Active Rescue Dispatches */}
         <div className="border-t border-slate-200 pt-4 flex-1">
           <div className="flex items-center gap-2 mb-3">
-            <div className="w-6 h-6 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <div className="w-6 h-6 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center" aria-hidden="true">
               <Navigation className="w-3.5 h-3.5" />
             </div>
             <h2 className="text-xs font-semibold tracking-wide uppercase text-slate-600">
